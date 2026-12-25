@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -20,6 +22,9 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var content: LinearLayout
     private var currentTab = 0
+    private val modelHandler = Handler(Looper.getMainLooper())
+    private var modelStatusView: TextView? = null
+    private val modelRefresh = object : Runnable { override fun run() { if (currentTab == 5 && modelStatusView != null) { refreshModelStatus(); modelHandler.postDelayed(this, 1000) } } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,9 +72,18 @@ class MainActivity : Activity() {
         addText("Nguồn: ${selectedUri?.lastPathSegment ?: "Chưa chọn file"}")
         when(currentTab) {
             0 -> { addSpinner("Ngôn ngữ gốc", listOf("Tự nhận diện", "Tiếng Việt", "English", "中文", "日本語", "한국어", "Français", "Deutsch", "Español")); addSpinner("Kiểu phụ đề", listOf("Nguyên ngữ", "Một ngôn ngữ dịch", "5 ngôn ngữ dịch", "Song ngữ gốc – tiếng Việt")) }
-            5 -> { addText("Whisper Medium • khoảng 1,5 GB"); addButton("Tải Whisper Medium") { val id=ModelDownloads.whisper(this); status.text="Đã gửi yêu cầu tải Whisper • ID $id" }; addText(if(ModelDownloads.isWhisperReady(this)) "Whisper: đã có model" else "Whisper: chưa có model")
-                addText("NLLB-200 distilled 1.3B bản gốc • khoảng 5,51 GB"); addButton("Tải đầy đủ NLLB bản gốc") { val ids=ModelDownloads.nllb(this); status.text="Đã gửi ${ids.size} tệp NLLB vào Download Manager" }; addText(if(ModelDownloads.isNllbReady(this)) "NLLB: đủ các tệp model" else "NLLB: chưa tải đủ các tệp")
-                addText("Lưu ý: NLLB hiện mới có trình tải bộ model gốc; runtime suy luận NLLB trên Android chưa được tích hợp, nên chưa thể dịch offline. Không xóa tệp sau khi tải nếu muốn giữ model.") }
+            5 -> {
+                addText("Whisper Medium • khoảng 1,5 GB")
+                addButton("Tải Whisper Medium") { val id=ModelDownloads.whisper(this); status.text="Đã gửi yêu cầu tải Whisper • ID $id"; refreshModelStatus() }
+                addText("NLLB-200 distilled 1.3B bản gốc • khoảng 5,51 GB")
+                addButton("Tải đầy đủ NLLB bản gốc") { val ids=ModelDownloads.nllb(this); status.text="Đã gửi ${ids.size} tệp NLLB vào Download Manager"; refreshModelStatus() }
+                addButton("Thử tải lại các tệp bị lỗi") { ModelDownloads.retryFailed(this); refreshModelStatus() }
+                addButton("Kiểm tra trạng thái model") { refreshModelStatus() }
+                addButton("Xóa model đã tải") { ModelDownloads.deleteModels(this); status.text="Đã yêu cầu xóa các model và tác vụ tải"; refreshModelStatus() }
+                modelStatusView = TextView(this).apply { textSize=13f; setTextColor(Color.DKGRAY); setPadding(0,10,0,10) }
+                content.addView(modelStatusView)
+                addText("Lưu ý: NLLB bản gốc mới được tải về; runtime suy luận NLLB trên Android chưa tích hợp. Whisper JNI hiện chỉ nhận WAV PCM 16-bit 16 kHz; giải mã MP3/MP4 chưa tích hợp.")
+            }
 
             1 -> { addSpinner("Ngôn ngữ đích", listOf("Tiếng Việt", "English", "中文", "日本語", "한국어", "Français", "Deutsch", "Español")); addSpinner("Định dạng", listOf("Một ngôn ngữ", "Song ngữ gốc – tiếng Việt")) }
             2 -> { addSpinner("Độ phân giải", listOf("144p","240p","360p","480p","640p","720p","1080p","2K","4K","8K")); addSpinner("Nguồn media", listOf("Ảnh + audio", "Audio với nền tĩnh", "Video + audio")) }
@@ -85,9 +99,16 @@ class MainActivity : Activity() {
         addText("Tiến trình")
         val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max=100; progress=0 }
         content.addView(progress, LinearLayout.LayoutParams(-1, -2))
-        if(currentTab!=5) addText("Whisper JNI đã được nối cho WAV PCM 16-bit 16 kHz; giải mã MP3/MP4 và các pipeline media khác đang chờ tích hợp.")
+        if(currentTab!=5) addText("Whisper JNI hiện chỉ nhận WAV PCM 16-bit 16 kHz; giải mã MP3/MP4 và các pipeline media khác đang chờ tích hợp.")
+        if (currentTab == 5) { refreshModelStatus(); modelHandler.removeCallbacks(modelRefresh); modelHandler.postDelayed(modelRefresh, 1000) }
+        else { modelHandler.removeCallbacks(modelRefresh); modelStatusView = null }
     }
 
+    private fun refreshModelStatus() {
+        modelStatusView?.text = ModelDownloads.summary(this)
+    }
+
+    override fun onDestroy() { modelHandler.removeCallbacks(modelRefresh); super.onDestroy() }
 
     private fun runWhisper() {
         val model = ModelDownloads.file(this, ModelDownloads.WHISPER)
@@ -95,7 +116,12 @@ class MainActivity : Activity() {
             status.text = "Chưa có Whisper Medium. Hãy tải model trong tab Model AI trước."; return
         }
         val uri = selectedUri ?: return
-        status.text = "Đang chuẩn bị WAV và nạp Whisper…"
+        val displayName = uri.lastPathSegment?.substringAfterLast('/')?.lowercase() ?: ""
+        if (!displayName.endsWith(".wav")) {
+            status.text = "Bản hiện tại chỉ nhận WAV PCM 16-bit, 16 kHz. MP3/MP4 cần bước giải mã FFmpeg chưa được tích hợp."
+            return
+        }
+        status.text = "Đang kiểm tra WAV và nạp Whisper…"
         Thread {
             try {
                 val input = File(cacheDir, "whisper_input.wav")
