@@ -1,4 +1,3 @@
-
 name: Build Media AI Offline APK
 
 on:
@@ -38,15 +37,10 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Extract project ZIP
+      - name: Set project directory
         run: |
-          mkdir extracted
-          ZIP=$(find . -maxdepth 1 -name '*.zip' | head -n 1)
-          test -n "$ZIP"
-          unzip -q "$ZIP" -d extracted
-          PROJECT=$(find extracted -name settings.gradle.kts | head -n 1)
-          test -n "$PROJECT"
-          echo "PROJECT_DIR=$(dirname "$PROJECT")" >> "$GITHUB_ENV"
+          test -f MediaAIOffline/settings.gradle.kts
+          echo "PROJECT_DIR=$GITHUB_WORKSPACE/MediaAIOffline" >> "$GITHUB_ENV"
 
       - name: Fix Java Kotlin JVM target
         run: |
@@ -58,9 +52,10 @@ jobs:
           gradle_file = project / "app" / "build.gradle.kts"
           content = gradle_file.read_text()
 
-          content = content.replace(
-              "android {",
-              """android {
+          if "sourceCompatibility" not in content:
+              content = content.replace(
+                  "android {",
+                  """android {
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
@@ -70,11 +65,11 @@ jobs:
                   jvmTarget = "17"
               }
           """,
-              1
-          )
+                  1
+              )
+              gradle_file.write_text(content)
 
-          gradle_file.write_text(content)
-          print("Java and Kotlin targets set to JVM 17")
+          print("Java and Kotlin targets checked")
           PY
 
       - name: Build APK
@@ -84,5 +79,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MediaAIOffline-APK
-          path: extracted/**/app/build/outputs/apk/debug/*.apk
+          path: MediaAIOffline/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
