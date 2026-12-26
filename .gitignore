@@ -1,1 +1,11 @@
 MediaAIOffline-backup-20261225/
+
+# Local source backups
+MediaAIOffline-before-2.1/
+
+# Android build outputs
+.gradle/
+**/build/
+local.properties
+*.backup
+*.backup*
