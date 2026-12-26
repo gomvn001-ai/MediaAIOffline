@@ -8,6 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -18,78 +19,29 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # Do not install the obsolete SDK package named "tools".
-      - name: Install Android SDK packages
-        shell: bash
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK and CMake
         run: |
-          set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager was not found under $SDK_ROOT/cmdline-tools" >&2
-            exit 1
-          fi
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+          sdkmanager "platforms;android-35"
+          sdkmanager "build-tools;35.0.0"
+          sdkmanager "platform-tools"
+          sdkmanager "ndk;27.2.12479018"
+          sdkmanager "cmake;3.22.1"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Extract project ZIP
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p extracted
-          ZIP="$(find . -maxdepth 1 -type f -name '*.zip' | head -n 1)"
-          if [ -z "$ZIP" ]; then
-            echo "Project ZIP was not found in repository root" >&2
-            exit 1
-          fi
-          unzip -q "$ZIP" -d extracted
-          PROJECT_SETTINGS="$(find extracted -name settings.gradle.kts -type f | head -n 1)"
-          if [ -z "$PROJECT_SETTINGS" ]; then
-            echo "settings.gradle.kts was not found after extracting $ZIP" >&2
-            exit 1
-          fi
-          echo "PROJECT_DIR=$(dirname "$PROJECT_SETTINGS")" >> "$GITHUB_ENV"
-
-      - name: Set Java and Kotlin JVM target to 17
-        shell: bash
-        run: |
-          python3 - <<'PYCODE'
-          import os
-          from pathlib import Path
-          project = Path(os.environ["PROJECT_DIR"])
-          gradle_file = project / "app" / "build.gradle.kts"
-          content = gradle_file.read_text()
-          if "sourceCompatibility = JavaVersion.VERSION_17" not in content:
-              content = content.replace("android {", """android {
-              compileOptions {
-                  sourceCompatibility = JavaVersion.VERSION_17
-                  targetCompatibility = JavaVersion.VERSION_17
-              }
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-          """, 1)
-              gradle_file.write_text(content)
-          print(f"Using JVM 17 in {gradle_file}")
-          PYCODE
-
       - name: Build APK
-        run: gradle -p "$PROJECT_DIR" assembleDebug
+        run: |
+          gradle -p MediaAIOffline assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: MediaAIOffline-APK
-          path: extracted/**/app/build/outputs/apk/debug/*.apk
+          path: MediaAIOffline/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
